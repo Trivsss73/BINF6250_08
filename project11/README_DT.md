@@ -82,6 +82,34 @@ build_init:
 M0 gets 1, every other state gets 0
 
 
+### Section 4: plugging the model into HMM.py (attempted)
+
+**What HMM.py assumes**
+1. `hidden_states` is a string, and each character is one state.
+2. Every state has a full row in `trans_probs` (over every state) and in `emit_probs` (over every letter).
+3. Every step of `forward` and `viterbi` uses one letter, and every state emits it.
+
+Our model breaks all three: two-character names, rows only for allowed moves and emitting states, and silent states (M0, D states, End).
+
+**What we tried (plain English)**
+```
+try 1: pass our dictionaries straight in
+    result: the setter joins our names into one string, sees 24 states instead of 12, crashes
+
+try 2: subclass that keeps hidden_states as a list
+    result: crashes, every transition row must list all 12 states
+
+try 3: pad the rows
+    forbidden transitions get 0
+    End gets a self-loop of 1 so its row sums to 1
+    silent states get a dummy uniform emission row
+    result: runs, but M0 and the D states emit letters, End is never reached,
+            and viterbi reverses a string of names into "0M1M2M"
+
+try 4: rename every state to one character, use HMM.py unchanged
+    result: readable paths, still wrong
+            VGH gives M0 M1 M2 instead of M0 M1 M2 M3 M4
+            negative AAAAA scores higher than positive VGQDH
 
 
 
@@ -150,6 +178,7 @@ function build_allowed_transitions(L):
     allowed[f"M{L+1}"] = []                     # End goes nowhere
     return allowed
 
+
     def label_sequence(seq, column_labels, L):
     path = [("M0", None)]
     for residue, label in zip(seq, column_labels):
@@ -207,3 +236,30 @@ def estimate_transitions(paths, allowed, alpha=1):
 
 def build_init(states):
     return {s: (1.0 if s == "M0" else 0.0) for s in states}
+
+
+class ListStatesHMM(HMM):
+    @hidden_states.setter
+    def hidden_states(self, hidden_states):
+        self._hidden_states = list(hidden_states)     # keep names whole
+
+def pad_for_hmm(states, trans, emit, alphabet):
+    full_trans = {s: {n: trans[s].get(n, 0.0) for n in states} for s in states}
+    full_trans[states[-1]][states[-1]] = 1.0           # End placeholder
+    full_emit = {s: emit.get(s, {a: 1 / len(alphabet) for a in alphabet}) for s in states}
+    return full_trans, full_emit
+
+def encode_states(states, ...):
+    encode = {state: one_character for each state}
+    rename every key in init, trans and emit with encode
+    return the renamed parameters and a decode map
+
+
+    ### Reflection (Trivedi)
+
+At the start of this project I honestly didn't understand most of what was being asked. The spec jumped between MSA parsing, topology, pseudocounts and integrating with HMM.py, and I didn't have the basics to connect any of it. Because of that, most of my time went into discussing and understanding the concepts and working on the pseudocode rather than writing code. What finally helped was going back to a checklist of concepts in order and drawing two pictures: the motif1 alignment with each column marked as match or insert, and the path of VG--H through the state graph. Seeing that the path visits 5 states but the sequence only has 3 letters is what made silent states click for me. After that, labelling every motif1 sequence by hand and writing the pseudocode one function at a time made sections 1 to 3 much easier to code, and it was satisfying when our emission and transition numbers matched the worked example in the HTML notes exactly. Working through it by hand also helped me catch that the spec's claim about deletion states not counting in transitions is wrong, since V---N uses both M1 → D2 and D2 -> M3.
+
+The hardest part was section 4. After my meeting with Marcus I had a much better idea of how decorators work, and I used the @property and setter decorators to override how HMM.py stores hidden_states in a subclass, so it would keep our state names whole instead of joining them into one string. That was one of four ways we tried to get our model through HMM.py without changing its algorithms. Each one fixed the error before it but still gave wrong paths, and the clearest sign was that the negative sequence AAAAA scored higher than the positive VGQDH. That's when I understood the problem wasn't our inputs but HMM.py's loops, which assume every state uses one letter per step. I wish we had gotten to a working version, and looking back I should have read HMM.py properly at the very start instead of leaving it until last. I'd still like to come back and try overriding forward and Viterbi for silent states, since that's the option I understand best now.
+
+
+AI USAGE- Claude(anthropic) was used as tutor to understand some parts of the tutorial from HTML, the plan7 architecture, it was also used as reviewer for the logic and in our pseudocode. Test blocks were created with help of Claude, It was also used to debug functions, which I thought the right output but were silently giving out incorrect results. 
